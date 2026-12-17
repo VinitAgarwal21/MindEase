@@ -3,7 +3,10 @@ import { Therapist } from "../models/Therapist.js";
 import mongoose from "mongoose";
 import Razorpay from "razorpay";
 import crypto from "crypto";
-import { sendAppointmentConfirmedEmail } from "../utils/mailer.js";
+import { sendAppointmentConfirmedEmail, sendAppointmentBookedEmail } from "../utils/mailer.js";
+import { publish } from "../kafka/producer.js";
+import { TOPICS } from "../kafka/topics.js";
+import { validatePaymentVerification } from "razorpay/dist/utils/razorpay-utils.js";
 
 const getRazorpayClient = () => {
   if (!process.env.RAZORPAY_KEY_ID || !process.env.RAZORPAY_KEY_SECRET) {
@@ -66,6 +69,24 @@ export const createAppointment = async (req, res) => {
 
     await appt.save();
     console.log("✓ Appointment created:", appt._id);
+    publish(TOPICS.APPOINTMENTS, {
+      appointmentId: appt._id.toString(),
+      status: appt.status,
+      therapistName: appt.therapistName,
+    }, appt._id.toString()).catch(() => {});
+
+    try {
+      await sendAppointmentBookedEmail({
+        to: appt.userEmail,
+        userName: appt.userName,
+        therapistName: appt.therapistName,
+        preferredDate: appt.preferredDate,
+        preferredTime: appt.preferredTime,
+      });
+    } catch (mailErr) {
+      console.error("Failed to send booked email:", mailErr.message || mailErr);
+    }
+
     return res.status(201).json({ success: true, appointment: appt });
   } catch (err) {
     console.error("createAppointment error:", err);
@@ -180,12 +201,13 @@ export const verifyPaymentAndBookAppointment = async (req, res) => {
       return res.status(200).json({ success: true, appointment: existingAppointment });
     }
 
-    const expectedSignature = crypto
-      .createHmac("sha256", process.env.RAZORPAY_KEY_SECRET)
-      .update(`${razorpay_order_id}|${razorpay_payment_id}`)
-      .digest("hex");
+    const isValid = validatePaymentVerification(
+      { order_id: razorpay_order_id, payment_id: razorpay_payment_id },
+      razorpay_signature,
+      process.env.RAZORPAY_KEY_SECRET
+    );
 
-    if (expectedSignature !== razorpay_signature) {
+    if (!isValid) {
       return res.status(400).json({ error: "Payment verification failed" });
     }
 
@@ -207,6 +229,18 @@ export const verifyPaymentAndBookAppointment = async (req, res) => {
     });
 
     await appt.save();
+
+    try {
+      await sendAppointmentBookedEmail({
+        to: appt.userEmail,
+        userName: appt.userName,
+        therapistName: appt.therapistName,
+        preferredDate: appt.preferredDate,
+        preferredTime: appt.preferredTime,
+      });
+    } catch (mailErr) {
+      console.error("Failed to send booked email:", mailErr.message || mailErr);
+    }
 
     return res.status(201).json({ success: true, appointment: appt });
   } catch (err) {

@@ -19,7 +19,9 @@ export const getAllTherapists = async (req, res) => {
 // Get a therapist by ID (public)
 export const getTherapistById = async (req, res) => {
     try {
-        const therapist = await Therapist.findById(req.params.id).select("-password");
+        const therapist = await Therapist.findById(req.params.id)
+            .select("-password")
+            .populate("ratings.user", "name profilePicture");
         if (!therapist) {
             return res.status(404).json({ message: "Therapist not found" });
         }
@@ -27,6 +29,53 @@ export const getTherapistById = async (req, res) => {
     } catch (err) {
         console.error("Get therapist by ID error:", err);
         res.status(500).json({ message: "Server error" });
+    }
+};
+
+// Add a review for a therapist (protected)
+export const addTherapistReview = async (req, res) => {
+    try {
+        const { rating, review } = req.body;
+        const therapistId = req.params.id;
+        const userId = req.user.id;
+
+        if (!rating || rating < 1 || rating > 5) {
+            return res.status(400).json({ message: "Valid rating (1-5) is required" });
+        }
+
+        const therapist = await Therapist.findById(therapistId);
+        if (!therapist) {
+            return res.status(404).json({ message: "Therapist not found" });
+        }
+
+        // Check if user already reviewed
+        const alreadyReviewed = therapist.ratings.find(
+            (r) => r.user.toString() === userId.toString()
+        );
+
+        if (alreadyReviewed) {
+            return res.status(400).json({ message: "You have already reviewed this therapist" });
+        }
+
+        const newReview = {
+            user: userId,
+            rating: Number(rating),
+            review: review || "",
+        };
+
+        therapist.ratings.push(newReview);
+        therapist.totalReviews = therapist.ratings.length;
+        
+        // Calculate new average
+        const totalRating = therapist.ratings.reduce((acc, item) => item.rating + acc, 0);
+        therapist.averageRating = totalRating / therapist.ratings.length;
+
+        await therapist.save();
+
+        res.status(201).json({ message: "Review added successfully", averageRating: therapist.averageRating });
+    } catch (err) {
+        console.error("Add review error:", err);
+        res.status(500).json({ message: "Server error", error: err.message });
     }
 };
 

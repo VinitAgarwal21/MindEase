@@ -19,7 +19,6 @@ export default function ArticleCard({ article }) {
       rel="noopener noreferrer"
       className="group surface-card rounded-2xl p-5 flex flex-col gap-3 transition-all duration-300 hover:-translate-y-1 hover:shadow-xl cursor-pointer"
     >
-      {/* Top row — emoji + source */}
       <div className="flex items-center justify-between">
         <span className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-full border ${colorClass}`}>
           {article.source}

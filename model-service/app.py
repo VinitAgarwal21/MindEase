@@ -6,6 +6,7 @@ import os
 import json
 from dotenv import load_dotenv
 from fastapi.middleware.cors import CORSMiddleware
+from kafka_worker import start_emotion_consumer
 
 # load env
 load_dotenv()
@@ -33,6 +34,15 @@ class PredictionOut(BaseModel):
 
 
 def detect_emotions(text: str):
+    if os.getenv("LOAD_TEST_MODE", "").lower() == "true":
+        lowered = (text or "").lower()
+        if "sad" in lowered:
+            return ["sadness"]
+        if "anxious" in lowered or "panic" in lowered:
+            return ["fear"]
+        if "angry" in lowered:
+            return ["anger"]
+        return ["neutral"]
 
     prompt = f"""
     Detect emotions present in the following text.
@@ -59,6 +69,15 @@ def detect_emotions(text: str):
     return emotions
 
 
+@app.get("/health")
+def health():
+    return {
+        "service": "mindease-model",
+        "status": "ok",
+        "loadTestMode": os.getenv("LOAD_TEST_MODE", "").lower() == "true",
+    }
+
+
 @app.post("/predict", response_model=PredictionOut)
 def predict(payload: TextIn):
 
@@ -69,6 +88,8 @@ def predict(payload: TextIn):
 
     return {"emotions": emotions}
 
+
+start_emotion_consumer(detect_emotions)
 
 if __name__ == "__main__":
     import uvicorn

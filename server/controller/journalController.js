@@ -1,4 +1,6 @@
 import {Journal} from "../models/Journal.js";
+import { publish } from "../kafka/producer.js";
+import { TOPICS } from "../kafka/topics.js";
 
 import mongoose from "mongoose";
 
@@ -15,6 +17,16 @@ export const createJournal = async (req, res) => {
       text,
       emotions: Array.isArray(emotions) ? emotions : []
     });
+
+    publish(TOPICS.JOURNALS, {
+      journalId: journal._id.toString(),
+      userId: req.user.id,
+    }).catch(() => {});
+
+    publish(TOPICS.EMOTION_JOBS, {
+      journalId: journal._id.toString(),
+      text,
+    }, journal._id.toString()).catch(() => {});
 
     res.status(201).json(journal);
   } catch (err) {

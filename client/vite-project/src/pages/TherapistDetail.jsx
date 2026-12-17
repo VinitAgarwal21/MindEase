@@ -3,7 +3,7 @@ import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import { useAuth } from "../context/AuthContext.jsx";
-import { CircleCheck, CircleX, AlertCircle } from "lucide-react";
+import { CircleCheck, CircleX, AlertCircle, Star, MessageSquare } from "lucide-react";
 import { API_BASE_URL } from "../config/env";
 
 const loadRazorpayScript = () => {
@@ -40,6 +40,9 @@ const TherapistDetail = () => {
   const [showPaymentModal, setShowPaymentModal] = useState(false);
   const [pendingPayload, setPendingPayload] = useState(null);
   const [bookingFormRef, setBookingFormRef] = useState(null);
+  const [reviewRating, setReviewRating] = useState(0);
+  const [reviewComment, setReviewComment] = useState("");
+  const [submittingReview, setSubmittingReview] = useState(false);
 
   useEffect(() => {
     fetchTherapist();
@@ -195,6 +198,40 @@ const TherapistDetail = () => {
     }
   };
 
+  const handleSubmitReview = async (e) => {
+    e.preventDefault();
+    if (reviewRating === 0) {
+      toast.error("Please select a rating");
+      return;
+    }
+
+    setSubmittingReview(true);
+    try {
+      const token = await getAuthToken();
+      const response = await fetch(`${API_BASE_URL}/api/therapists/${id}/reviews`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ rating: reviewRating, review: reviewComment }),
+      });
+
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.message || "Failed to submit review");
+
+      toast.success("Review submitted successfully");
+      setReviewRating(0);
+      setReviewComment("");
+      fetchTherapist(); // Refresh to show new review
+    } catch (error) {
+      console.error("Review error:", error);
+      toast.error(error.message);
+    } finally {
+      setSubmittingReview(false);
+    }
+  };
+
   return (
     <div className="min-h-screen bg-gray-50 flex justify-center items-start py-6 sm:py-10 px-3 sm:px-0">
       <div className="bg-white shadow-xl rounded-2xl p-4 sm:p-8 w-full max-w-3xl">
@@ -249,6 +286,102 @@ const TherapistDetail = () => {
             <p className="text-gray-700 leading-relaxed">{therapist.bio}</p>
           </div>
         )}
+
+        {/* Reviews Section */}
+        <div className="mb-10">
+          <h2 className="text-xl font-semibold mb-4 text-gray-800 flex items-center gap-2">
+            <MessageSquare size={20} className="text-mindease-500" />
+            Patient Reviews
+          </h2>
+
+          {/* Review List */}
+          <div className="space-y-4 mb-8">
+            {therapist.ratings && therapist.ratings.length > 0 ? (
+              therapist.ratings.map((rev, index) => (
+                <div key={rev._id || index} className="p-4 border border-gray-100 rounded-xl bg-gray-50/50">
+                  <div className="flex justify-between items-start mb-2">
+                    <div className="flex items-center gap-3">
+                      <img 
+                        src={rev.user?.profilePicture || "https://randomuser.me/api/portraits/lego/1.jpg"} 
+                        alt={rev.user?.name} 
+                        className="w-10 h-10 rounded-full object-cover"
+                      />
+                      <div>
+                        <p className="font-semibold text-gray-800">{rev.user?.name || "Anonymous User"}</p>
+                        <div className="flex items-center gap-0.5">
+                          {[...Array(5)].map((_, i) => (
+                            <Star 
+                              key={i} 
+                              size={14} 
+                              className={i < rev.rating ? "fill-amber-400 text-amber-400" : "text-gray-300"} 
+                            />
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+                    {rev.createdAt && (
+                      <span className="text-xs text-gray-400">
+                        {new Date(rev.createdAt).toLocaleDateString()}
+                      </span>
+                    )}
+                  </div>
+                  {rev.review && <p className="text-gray-600 text-sm italic">"{rev.review}"</p>}
+                </div>
+              ))
+            ) : (
+              <p className="text-gray-500 text-sm italic">No reviews yet. Be the first to share your experience!</p>
+            )}
+          </div>
+
+          {/* Add Review Form */}
+          {user && user.role !== 'therapist' && (
+            <div className="bg-mindease-50/50 rounded-2xl p-5 border border-mindease-100">
+              <h3 className="text-base font-semibold mb-3 text-gray-800">Add a Review</h3>
+              <form onSubmit={handleSubmitReview} className="space-y-4">
+                <div className="flex flex-col gap-2">
+                  <label className="text-sm font-medium text-gray-700">Rating</label>
+                  <div className="flex items-center gap-1">
+                    {[1, 2, 3, 4, 5].map((num) => (
+                      <button
+                        key={num}
+                        type="button"
+                        onClick={() => setReviewRating(num)}
+                        className="transition-transform active:scale-90"
+                      >
+                        <Star
+                          size={24}
+                          className={num <= reviewRating ? "fill-amber-400 text-amber-400" : "text-gray-300 hover:text-amber-200"}
+                        />
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="flex flex-col gap-1">
+                  <label htmlFor="review-comment" className="text-sm font-medium text-gray-700">
+                    Your Review
+                  </label>
+                  <textarea
+                    id="review-comment"
+                    value={reviewComment}
+                    onChange={(e) => setReviewComment(e.target.value)}
+                    placeholder="Tell us about your experience..."
+                    className="outline-none py-2 px-3 rounded border border-gray-300 focus:ring-2 focus:ring-mindease-400 text-sm"
+                    rows={3}
+                  />
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={submittingReview}
+                  className="w-full py-2 bg-mindease-500 text-white font-medium rounded-lg hover:bg-mindease-600 transition disabled:opacity-50 text-sm"
+                >
+                  {submittingReview ? "Submitting..." : "Submit Review"}
+                </button>
+              </form>
+            </div>
+          )}
+        </div>
 
 
 

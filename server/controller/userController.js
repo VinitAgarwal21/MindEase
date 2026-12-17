@@ -16,14 +16,14 @@ export const getUserProfile = async (req, res) => {
     if (req.user.id !== id) {
       // If therapist, they can only see the profile metadata (name, pic) for chat
       if (req.user.role === "therapist") {
-        return res.json({ 
-          success: true, 
-          user: { 
-            name: targetUser.name, 
-            profilePicture: targetUser.profilePicture, 
+        return res.json({
+          success: true,
+          user: {
+            name: targetUser.name,
+            profilePicture: targetUser.profilePicture,
             email: targetUser.email,
-            _id: targetUser._id 
-          } 
+            _id: targetUser._id
+          }
         });
       }
       return res.status(403).json({ error: "Not authorized to view this profile" });

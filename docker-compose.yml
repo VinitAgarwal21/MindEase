@@ -1,0 +1,168 @@
+services:
+  mongo:
+    image: mongo:7
+    container_name: mindease-mongo
+    restart: unless-stopped
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongo_data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 10s
+      timeout: 5s
+      retries: 8
+
+  kafka:
+    image: apache/kafka:3.9.1
+    hostname: kafka
+    container_name: mindease-kafka
+    restart: unless-stopped
+    ports:
+      - "9092:9092"
+      - "9094:9094"
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:9092,CONTROLLER://0.0.0.0:9093,EXTERNAL://0.0.0.0:9094
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092,EXTERNAL://localhost:9094
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,EXTERNAL:PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      CLUSTER_ID: MkU3OEVBNTcwNTJENDM2Qk
+    volumes:
+      - kafka_data:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 10s
+      retries: 12
+      start_period: 20s
+
+  kafka-ui:
+    image: provectuslabs/kafka-ui:v0.7.2
+    container_name: mindease-kafka-ui
+    restart: unless-stopped
+    depends_on:
+      kafka:
+        condition: service_healthy
+    ports:
+      - "8080:8080"
+    environment:
+      KAFKA_CLUSTERS_0_NAME: mindease
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:9092
+
+  server:
+    build:
+      context: ./server
+    container_name: mindease-api
+    restart: unless-stopped
+    depends_on:
+      mongo:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    env_file:
+      - ./server/.env
+    environment:
+      PORT: 5000
+      MONGO_URI: mongodb://mongo:27017/mindease
+      KAFKA_BROKERS: kafka:9092
+      KAFKA_CLIENT_ID: mindease-api
+      KAFKA_ENABLED: "true"
+      LOAD_TEST_MODE: ${LOAD_TEST_MODE:-true}
+      LOAD_TEST_KEY: ${LOAD_TEST_KEY:-mindease-load}
+    ports:
+      - "5000:5000"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:5000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 8
+      start_period: 60s
+
+  kafka-worker:
+    build:
+      context: ./server
+    container_name: mindease-kafka-worker
+    restart: unless-stopped
+    command: ["node", "kafka/worker.js"]
+    depends_on:
+      mongo:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    env_file:
+      - ./server/.env
+    environment:
+      MONGO_URI: mongodb://mongo:27017/mindease
+      KAFKA_BROKERS: kafka:9092
+      KAFKA_CLIENT_ID: mindease-worker
+      KAFKA_GROUP_ID: mindease-workers
+      KAFKA_ENABLED: "true"
+
+  model-service:
+    build:
+      context: ./model-service
+    container_name: mindease-model
+    restart: unless-stopped
+    depends_on:
+      kafka:
+        condition: service_healthy
+    env_file:
+      - ./model-service/.env
+    environment:
+      PORT: 8000
+      KAFKA_BROKERS: kafka:9092
+      KAFKA_ENABLED: "true"
+      LOAD_TEST_MODE: ${LOAD_TEST_MODE:-true}
+    ports:
+      - "8000:8000"
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')\""]
+      interval: 15s
+      timeout: 5s
+      retries: 8
+      start_period: 60s
+
+  client:
+    build:
+      context: ./client/vite-project
+      args:
+        VITE_API_BASE_URL: ${PUBLIC_API_URL:-http://localhost:5000}
+        VITE_MODEL_SERVICE_URL: ${PUBLIC_MODEL_URL:-http://localhost:8000}
+        VITE_CLERK_PUBLISHABLE_KEY: ${VITE_CLERK_PUBLISHABLE_KEY:-pk_test_bWFqb3Itc2N1bHBpbi03LmNsZXJrLmFjY291bnRzLmRldiQ}
+    container_name: mindease-web
+    restart: unless-stopped
+    depends_on:
+      - server
+      - model-service
+    ports:
+      - "80:80"
+
+  k6:
+    image: grafana/k6:latest
+    container_name: mindease-k6
+    profiles: ["loadtest"]
+    depends_on:
+      server:
+        condition: service_healthy
+      model-service:
+        condition: service_healthy
+    environment:
+      BASE_URL: http://server:5000
+      MODEL_URL: http://model-service:8000
+    volumes:
+      - ./load-tests:/scripts
+    command: ["run", "/scripts/api.js"]
+
+volumes:
+  mongo_data:
+  kafka_data:

@@ -5,6 +5,7 @@ import {
   updateTherapistProfile,
   deleteTherapist,
   getMyProfile,
+  addTherapistReview,
 } from "../controller/therapistController.js";
 
 import authMiddleware from "../middleware/auth.js";
@@ -22,6 +23,9 @@ router.put("/profile", authMiddleware, updateTherapistProfile);
 
 // Get therapist by ID
 router.get("/:id", getTherapistById);
+
+// Add review
+router.post("/:id/reviews", authMiddleware, addTherapistReview);
 
 // Update therapist by ID
 router.put("/:id", authMiddleware, updateTherapistProfile);

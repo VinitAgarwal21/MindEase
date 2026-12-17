@@ -1,7 +1,8 @@
 // src/pages/Chat.jsx
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useRef, useState, useCallback } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import ChatMessage from "../components/ChatMessage";
+import VideoCallModal from "../components/VideoCallModal";
 import { useAuth } from "../context/AuthContext.jsx";
 import { API_BASE_URL } from "../config/env";
 import { toast } from "sonner";
@@ -34,6 +35,12 @@ export default function Chat() {
   // We cannot form the roomId until we have the target's actual User ID.
   const [roomId, setRoomId] = useState(null);
   const [otherUserId, setOtherUserId] = useState(null);
+
+  // ── Call state ───────────────────────────────────────────────
+  // callState: "idle" | "outgoing" | "incoming" | "active"
+  const [callState, setCallState] = useState("idle");
+  const [callType, setCallType] = useState("audio"); // "audio" | "video"
+  const [incomingCallData, setIncomingCallData] = useState(null);
 
   useEffect(() => {
     const fetchTargetProfile = async () => {
@@ -152,6 +159,25 @@ export default function Chat() {
     };
   }, [userId, roomId]);
 
+  // ── Incoming call listener ────────────────────────────────────
+  useEffect(() => {
+    if (!roomId) return;
+
+    const handleIncomingCall = (data) => {
+      if (callState !== "idle") return; // Already in a call
+      setIncomingCallData(data);
+      setCallType(data.callType);
+      setCallState("incoming");
+      toast.info(`Incoming ${data.callType} call from ${data.callerName || "your contact"}`, {
+        duration: 30000,
+        id: "incoming-call-toast",
+      });
+    };
+
+    socket.on("incoming_call", handleIncomingCall);
+    return () => socket.off("incoming_call", handleIncomingCall);
+  }, [roomId, callState]);
+
   // Auto-scroll
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -231,7 +257,7 @@ export default function Chat() {
     if (!file) return;
 
     // Validation
-    const allowedExtensions = /(\.jpg|\.jpeg|\.png|\.pdf|\.doc|\.docx)$/i;
+    const allowedExtensions = /(\\.jpg|\\.jpeg|\\.png|\\.pdf|\\.doc|\\.docx)$/i;
     const allowedMimeTypes = ['image/jpeg', 'image/png', 'application/pdf', 'application/msword', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'];
     
     if (!allowedExtensions.exec(file.name) && !allowedMimeTypes.includes(file.type)) {
@@ -249,6 +275,42 @@ export default function Chat() {
     setSelectedFile(file);
     toast.success(`File ready: ${file.name}`);
   };
+
+  // ── Call handlers ─────────────────────────────────────────────
+  const startCall = (type) => {
+    if (callState !== "idle") return;
+    if (!roomId) {
+      toast.error("Chat room not ready yet.");
+      return;
+    }
+    setCallType(type);
+    setCallState("outgoing");
+
+    const callerName = user?.name || user?.firstName || "You";
+    const callerAvatar =
+      isTherapist
+        ? "https://cdn-icons-png.flaticon.com/512/1077/1077114.png"
+        : (targetProfile?.profilePicture || "https://randomuser.me/api/portraits/lego/1.jpg");
+
+    socket.emit("call_user", {
+      room: roomId,
+      callType: type,
+      callerId: String(userId),
+      callerName,
+      callerAvatar,
+    });
+  };
+
+  const handleCallAccepted = useCallback(() => {
+    toast.dismiss("incoming-call-toast");
+    setCallState("active");
+  }, []);
+
+  const handleCallClose = useCallback(() => {
+    toast.dismiss("incoming-call-toast");
+    setCallState("idle");
+    setIncomingCallData(null);
+  }, []);
 
   const isTherapist = user?.role === "therapist";
   const displayName = isTherapist ? "Patient" : (targetProfile?.name || "...");
@@ -282,6 +344,24 @@ export default function Chat() {
     <main className="min-h-screen bg-mindease-50 flex flex-col font-body">
       <Navbar />
 
+      {/* ── Incoming / Active / Outgoing Call Modal ── */}
+      {callState !== "idle" && (
+        <VideoCallModal
+          socket={socket}
+          roomId={roomId}
+          userId={String(userId)}
+          userName={user?.name || user?.firstName || "You"}
+          userAvatar={displayAvatar}
+          remoteAvatar={displayAvatar}
+          remoteName={displayName}
+          callType={callType}
+          callState={callState}
+          incomingData={incomingCallData}
+          onClose={handleCallClose}
+          onCallAccepted={handleCallAccepted}
+        />
+      )}
+
       {/* Header */}
       <header className="bg-white/80 backdrop-blur-md border-b border-mindease-100 px-4 py-3 flex items-center justify-between sticky top-14 z-30 shadow-sm">
         <div className="flex items-center gap-3">
@@ -313,10 +393,30 @@ export default function Chat() {
         </div>
 
         <div className="flex items-center gap-1 sm:gap-2">
-          <button className="p-2 text-mindease-600 hover:bg-mindease-50 rounded-full transition">
+          <button
+            id="btn-audio-call"
+            onClick={() => startCall("audio")}
+            disabled={callState !== "idle"}
+            title="Audio call"
+            className={`p-2 rounded-full transition ${
+              callState !== "idle"
+                ? "text-gray-300 cursor-not-allowed"
+                : "text-mindease-600 hover:bg-mindease-50"
+            }`}
+          >
             <Phone className="w-4 h-4 sm:w-5 sm:h-5" />
           </button>
-          <button className="p-2 text-mindease-600 hover:bg-mindease-50 rounded-full transition">
+          <button
+            id="btn-video-call"
+            onClick={() => startCall("video")}
+            disabled={callState !== "idle"}
+            title="Video call"
+            className={`p-2 rounded-full transition ${
+              callState !== "idle"
+                ? "text-gray-300 cursor-not-allowed"
+                : "text-mindease-600 hover:bg-mindease-50"
+            }`}
+          >
             <Video className="w-4 h-4 sm:w-5 sm:h-5" />
           </button>
           <button className="p-2 text-gray-500 hover:bg-mindease-50 rounded-full transition">

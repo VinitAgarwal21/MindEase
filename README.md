@@ -85,6 +85,19 @@ Mental health is often overlooked due to stigma — MindEase aims to bridge that
 
 ---
 
+## 🐳 Docker + Kafka (load testing)
+
+The stack can be started with Docker Compose: MongoDB, Kafka, Kafka UI, API, Kafka worker, emotion service, and web client.
+
+```bash
+docker compose up --build -d
+docker compose --profile loadtest run --rm k6
+```
+
+See [LOAD_TESTING.md](./LOAD_TESTING.md) for ports, Kafka topics, and how to hand this off for load testing.
+
+---
+
 ## 🚀 How It Works
 
 ```text id="w27aq8"
